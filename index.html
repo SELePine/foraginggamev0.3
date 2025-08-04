@@ -1,0 +1,169 @@
+<!DOCTYPE html>
+<html>
+<head>
+  <meta charset="UTF-8">
+  <title>Foraging Game</title>
+  <script src="https://cdn.jsdelivr.net/npm/phaser@3.60.0/dist/phaser.js"></script>
+</head>
+<body>
+  <script>
+    const GAME_DURATION = 2 * 60 * 1000; // 2 minutes
+    const PLAYER_SPEED = 200;
+
+    let config = {
+      type: Phaser.AUTO,
+      width: 800,
+      height: 600,
+      backgroundColor: '#7cfc00',
+      physics: {
+        default: 'arcade',
+        arcade: {
+          gravity: { y: 0 },
+          debug: false
+        }
+      },
+      scene: {
+        preload: preload,
+        create: create,
+        update: update
+      }
+    };
+
+    let game = new Phaser.Game(config);
+
+    function preload() {}
+
+    function create() {
+      this.condition = Phaser.Math.RND.pick(['active_harm', 'passive_harm', 'control']);
+      this.startTime = this.time.now;
+      this.score = 0;
+      this.playerRight = 0;
+      this.playerWrong = 0;
+      this.botRight = 0;
+      this.botWrong = 0;
+      this.playerMoves = 0;
+      this.botMoves = 0;
+      this.playerIdleTime = 0;
+      this.botIdleTime = 0;
+
+      // Background
+      let graphics = this.add.graphics();
+      graphics.fillStyle(0x7cfc00, 1); // green grass
+      graphics.fillRect(0, 0, 800, 600);
+      graphics.fillStyle(0x8b4513, 1); // dirt path
+      graphics.fillRect(100, 0, 600, 600);
+
+      // Bushes and berries
+      this.bushes = this.physics.add.staticGroup();
+      this.berries = this.physics.add.group();
+
+      for(let i=0; i<20; i++){
+        let x = Phaser.Math.Between(130, 670);
+        let y = Phaser.Math.Between(50, 550);
+        let bush = this.add.circle(x, y, 30, 0x006400);
+        this.physics.add.existing(bush, true);
+        bush.berries = [];
+
+        this.bushes.add(bush);
+
+        for(let b=0; b<3; b++){
+          let type = Math.random() < 0.5 ? 'right' : 'wrong';
+          let bx = x + Phaser.Math.Between(-20, 20);
+          let by = y + Phaser.Math.Between(-20, 20);
+          let color = type === 'right' ? 0x800080 : 0xffa500;
+          let berry = this.add.circle(bx, by, 8, color);
+          this.physics.add.existing(berry);
+          berry.type = type;
+          berry.bush = bush;
+          this.berries.add(berry);
+          bush.berries.push(berry);
+        }
+      }
+
+      this.player = this.physics.add.existing(this.add.rectangle(100, 100, 30, 30, 0x0000ff));
+      this.player.body.setCollideWorldBounds(true);
+
+      this.bot = this.physics.add.existing(this.add.rectangle(700, 500, 30, 30, 0xff0000));
+      this.bot.body.setCollideWorldBounds(true);
+      this.bot.targetBush = null;
+
+      this.cursors = this.input.keyboard.createCursorKeys();
+      this.WASD = this.input.keyboard.addKeys('W,A,S,D');
+
+      this.physics.add.overlap(this.player, this.berries, playerCollectBerry, null, this);
+      this.physics.add.overlap(this.bot, this.berries, botCollectBerry, null, this);
+
+      this.textTimer = this.add.text(700, 10, '', { fontSize: '16px', fill: '#000' });
+    }
+
+    function update(time, delta) {
+      let elapsed = time - this.startTime;
+      let remaining = Math.max(0, GAME_DURATION - elapsed);
+      this.textTimer.setText('Time left: ' + Math.ceil(remaining / 1000) + 's');
+
+      if (remaining <= 0) {
+        this.scene.pause();
+        showEndScreen.call(this);
+        return;
+      }
+
+      // Player movement
+      let vx = 0, vy = 0;
+      if (this.cursors.left.isDown || this.WASD.A.isDown) vx = -PLAYER_SPEED;
+      else if (this.cursors.right.isDown || this.WASD.D.isDown) vx = PLAYER_SPEED;
+      if (this.cursors.up.isDown || this.WASD.W.isDown) vy = -PLAYER_SPEED;
+      else if (this.cursors.down.isDown || this.WASD.S.isDown) vy = PLAYER_SPEED;
+
+      this.player.body.setVelocity(vx, vy);
+      if (vx || vy) this.playerMoves++; else this.playerIdleTime += delta;
+
+      // Bot movement
+      if (!this.bot.targetBush || this.bot.targetBush.berries.length === 0) {
+        if (Math.random() < 0.02) {
+          this.bot.targetBush = Phaser.Utils.Array.GetRandom(this.bushes.getChildren());
+        }
+      }
+
+      if (this.bot.targetBush) {
+        let dist = Phaser.Math.Distance.Between(this.bot.x, this.bot.y, this.bot.targetBush.x, this.bot.targetBush.y);
+        if (dist > 10) {
+          let speed = this.condition === 'passive_harm' ? 50 : 120;
+          this.physics.moveToObject(this.bot, this.bot.targetBush, speed);
+          this.botMoves++;
+        } else {
+          this.bot.body.setVelocity(0);
+        }
+      }
+
+      if (this.bot.body.velocity.length() === 0) {
+        this.botIdleTime += delta;
+      }
+    }
+
+    function playerCollectBerry(player, berry) {
+      berry.destroy();
+      if (berry.type === 'right') this.playerRight++;
+      else this.playerWrong++;
+    }
+
+    function botCollectBerry(bot, berry) {
+      berry.destroy();
+      if (berry.type === 'right') this.botRight++;
+      else this.botWrong++;
+    }
+
+    function showEndScreen() {
+      let finalScore = this.playerRight - this.playerWrong;
+      let query = new URLSearchParams({
+        condition: this.condition,
+        score: finalScore,
+        right: this.playerRight,
+        wrong: this.playerWrong,
+        moves: this.playerMoves,
+        idle: Math.round(this.playerIdleTime / 1000)
+      });
+      window.location.href = "https://your.qualtrics.link/here?" + query.toString();
+    }
+  </script>
+</body>
+</html>
